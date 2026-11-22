@@ -9,6 +9,7 @@ class UStaticMeshComponent;
 class UBoxComponent;
 class UTextBlock;
 class UButton;
+class UObjectiveWidget;
 
 // Independent placement actor: an explicit box collider stays separate from the visual mesh.
 UCLASS()
@@ -53,11 +54,19 @@ public:
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Building") FString Status;
     UPROPERTY() AShelterPiece* Preview;
     UPROPERTY() class UShelterWidget* Menu;
+    UPROPERTY() TObjectPtr<UObjectiveWidget> ObjectiveWidget;
     UPROPERTY() APlayerController* PC;
 private:
     void UpdatePreview();
     void Place();
+    void CheckObjectivesComplete();
+    void ObserveCollectedMaterials();
     int32 SelectedKind = -1;
+    int32 LastObservedWood = 0;
+    int32 LastObservedStone = 0;
+    int32 MaterialsCollected = 0;
+    int32 PartsBuilt = 0;
+    bool bObjectivesComplete = false;
     float Yaw = 0;
     float HeightOffset = 0;
 };

@@ -1,4 +1,8 @@
+Warning: truncated output (original token count: 6084)
+Total output lines: 414
+
 #include "ShelterSystem.h"
+#include "ObjectiveWidget.h"
 #include "Components/StaticMeshComponent.h"
 #include "Components/BoxComponent.h"
 #include "Engine/StaticMesh.h"
@@ -75,6 +79,16 @@ void AShelterSystem::BeginPlay()
     Super::BeginPlay();
     PC = UGameplayStatics::GetPlayerController(this,0);
     if (!PC) return;
+    // Use the existing Blueprint inventory as the source of truth for the gather objective.
+    LastObservedWood = Resource(TEXT("Wood"));
+    LastObservedStone = Resource(TEXT("Stone"));
+    ObjectiveWidget = CreateWidget<UObjectiveWidget>(PC, UObjectiveWidget::StaticClass());
+    if (ObjectiveWidget)
+    {
+        ObjectiveWidget->AddToViewport(30);
+        ObjectiveWidget->UpdateMatObjective(MaterialsCollected);
+        ObjectiveWidget->UpdateBuildObjective(PartsBuilt);
+    }
     Menu = CreateWidget<UShelterWidget>(PC,UShelterWidget::StaticClass());
     Menu->System = this;
     Menu->AddToViewport(20);
@@ -192,6 +206,9 @@ void AShelterSystem::Place()
     // Commit the preview, enable simple collision, and consume exactly one crafted item.
     Preview->Configure(SelectedKind,false);
     --Supplies[SelectedKind];
+    ++PartsBuilt;
+    if (ObjectiveWidget) ObjectiveWidget->UpdateBuildObjective(PartsBuilt);
+    CheckObjectivesComplete();
     Status=FString::Printf(TEXT("Placed %s. Press F to craft or place another."),*PieceName(SelectedKind));
     Preview=nullptr; SelectedKind=-1; bPlacementValid=false;
 }
@@ -199,6 +216,7 @@ void AShelterSystem::Tick(float DeltaSeconds)
 {
     Super::Tick(DeltaSeconds);
     if (!PC) return;
+    ObserveCollectedMaterials();
     if (PC->WasInputKeyJustPressed(EKeys::F)) ToggleMenu();
     if (bMenuOpen) return;
     if (IsValid(Preview))
@@ -215,17 +233,38 @@ void AShelterSystem::EndPlay(const EEndPlayReason::Type Reason)
 {
     CancelPlacement();
     if (Menu) Menu->RemoveFromParent();
+    if (ObjectiveWidget) ObjectiveWidget->RemoveFromParent();
     if (PC && bMenuOpen) { PC->bShowMouseCursor=false; PC->SetIgnoreLookInput(false); PC->SetIgnoreMoveInput(false); PC->SetInputMode(FInputModeGameOnly()); }
     Super::EndPlay(Reason);
 }
 
+void AShelterSystem::ObserveCollectedMaterials()
+{
+    // Positive inventory changes represent harvested resources; spending never reduces progress.
+    const int32 CurrentWood = Resource(TEXT("Wood"));
+    const int32 CurrentStone = Resource(TEXT("Stone"));
+    const int32 NewMaterials = FMath::Max(0, CurrentWood - LastObservedWood)
+		+ FMath::Max(0, CurrentStone - LastObservedStone);
+    LastObservedWood = CurrentWood;
+    LastObservedStone = CurrentStone;
+    if (NewMaterials <= 0) return;
+
+    MaterialsCollected += NewMaterials;
+    if (ObjectiveWidget) ObjectiveWidget->UpdateMatObjective(MaterialsCollected);
+    CheckObjectivesComplete();
+}
+
+void AShelterSystem::CheckObjectivesComplete()
+{
+    if (bObjectivesComplete || MaterialsCollected < 500 || PartsBuilt < 5) return;
+    bObjectivesComplete = true;
+    // Keep gameplay visible so the HUD can clearly show the completed state.
+    Status = TEXT("All objectives complete!");
+}
+
 TSharedRef<SWidget> UShelterWidget::RebuildWidget()
 {
-    if (!WidgetTree) WidgetTree=NewObject<UWidgetTree>(this,TEXT("WidgetTree"));
-    auto* Canvas=WidgetTree->ConstructWidget<UCanvasPanel>(); WidgetTree->RootWidget=Canvas;
-    auto* Border=WidgetTree->ConstructWidget<UBorder>();
-    Border->SetBrushColor(FLinearColor(0.018f,0.03f,0.045f,0.98f)); Border->SetPadding(FMargin(30));
-    auto* Slot=Canvas->AddChildToCanvas(Border); Slot->SetAnchors(FAnchors(0.5f,0.5f)); Slot->SetAlignment(FVector2D(0.5f)); Slot->SetSize(FVector2D(880,560));
+    if (!WidgetTree) WidgetTree=NewObject<UWidgetTree>(th…84 tokens truncated…chors(FAnchors(0.5f,0.5f)); Slot->SetAlignment(FVector2D(0.5f)); Slot->SetSize(FVector2D(880,560));
     auto* Column=WidgetTree->ConstructWidget<UVerticalBox>(); Border->SetContent(Column);
     auto AddText=[&](const FString& Value,int32 Size,FLinearColor Color)
     {
