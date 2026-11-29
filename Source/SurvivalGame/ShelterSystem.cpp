@@ -1,11 +1,14 @@
 #include "ShelterSystem.h"
 #include "ObjectiveWidget.h"
+#include "WinLoseWidget.h"
 #include "Components/StaticMeshComponent.h"
+#include "Components/SceneComponent.h"
 #include "Components/BoxComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/Pawn.h"
+#include "GameFramework/PlayerController.h"
 #include "Kismet/GameplayStatics.h"
 #include "UObject/ConstructorHelpers.h"
 #include "UObject/UnrealType.h"
@@ -70,12 +73,105 @@ AShelterSystem::AShelterSystem()
     PrimaryActorTick.bCanEverTick = true;
     Supplies.Init(0,3);
     Status = TEXT("F: crafting menu | E: harvest | Build a shelter from collected resources");
+
+    // These default-subobject meshes make a simple outdoor blockout visible in the editor and at play.
+    BlockoutRoot = CreateDefaultSubobject<USceneComponent>(TEXT("OutdoorBlockoutRoot"));
+    SetRootComponent(BlockoutRoot);
+
+    static ConstructorHelpers::FObjectFinder<UStaticMesh> SphereMesh(TEXT("/Engine/BasicShapes/Sphere.Sphere"));
+    static ConstructorHelpers::FObjectFinder<UStaticMesh> CylinderMesh(TEXT("/Engine/BasicShapes/Cylinder.Cylinder"));
+    static ConstructorHelpers::FObjectFinder<UStaticMesh> ConeMesh(TEXT("/Engine/BasicShapes/Cone.Cone"));
+    UMaterialInterface* BlockoutMaterial = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/ModuleThree/M_Shelter.M_Shelter"));
+
+    auto AddShape = [this, BlockoutMaterial](const TCHAR* Name, UStaticMesh* Mesh,
+        const FVector& Location, const FVector& Scale, const FLinearColor& Tint)
+    {
+        if (!Mesh) return;
+        UStaticMeshComponent* Shape = CreateDefaultSubobject<UStaticMeshComponent>(FName(Name));
+        Shape->SetupAttachment(BlockoutRoot);
+        Shape->SetStaticMesh(Mesh);
+        Shape->SetRelativeLocation(Location);
+        Shape->SetRelativeScale3D(Scale);
+        Shape->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        Shape->SetGenerateOverlapEvents(false);
+        Shape->SetCastShadow(true);
+        if (BlockoutMaterial) Shape->SetMaterial(0, BlockoutMaterial);
+        BlockoutMeshes.Add(Shape);
+        BlockoutColors.Add(Tint);
+    };
+
+    // Low rolling green and earth mounds soften the otherwise flat template floor.
+    AddShape(TEXT("GrassMoundWest"), SphereMesh.Object, FVector(-2500, 0, -100), FVector(18, 13, 4), FLinearColor(0.15f, 0.34f, 0.12f));
+    AddShape(TEXT("GrassMoundEast"), SphereMesh.Object, FVector(2550, 300, -110), FVector(19, 14, 4), FLinearColor(0.18f, 0.39f, 0.14f));
+    AddShape(TEXT("DirtMoundNorth"), SphereMesh.Object, FVector(0, 2600, -120), FVector(15, 10, 3), FLinearColor(0.34f, 0.22f, 0.12f));
+
+    // Low-poly trees use a cylinder trunk and layered cones, all built from editor basic shapes.
+    const FVector TreeSpots[] = {
+        FVector(-1700, -1100, 0), FVector(-1200, 1650, 0), FVector(1550, 1450, 0),
+        FVector(1800, -850, 0), FVector(-2400, 500, 0), FVector(600, 2200, 0)
+    };
+    for (int32 Index = 0; Index < UE_ARRAY_COUNT(TreeSpots); ++Index)
+    {
+        const FVector P = TreeSpots[Index];
+        const FString Suffix = FString::FromInt(Index + 1);
+        AddShape(*FString::Printf(TEXT("TreeTrunk_%s"), *Suffix), CylinderMesh.Object,
+            P + FVector(0, 0, 250), FVector(0.72f, 0.72f, 5.0f), FLinearColor(0.25f, 0.12f, 0.055f));
+        AddShape(*FString::Printf(TEXT("TreeLeavesLower_%s"), *Suffix), ConeMesh.Object,
+            P + FVector(0, 0, 480), FVector(5.0f, 5.0f, 5.2f), FLinearColor(0.09f, 0.31f, 0.10f));
+        AddShape(*FString::Printf(TEXT("TreeLeavesUpper_%s"), *Suffix), ConeMesh.Object,
+            P + FVector(0, 0, 730), FVector(3.7f, 3.7f, 4.2f), FLinearColor(0.14f, 0.42f, 0.13f));
+    }
+
+    // Faceted ellipsoids and clustered spheres read as collectible rocks and bushes.
+    const FVector RockSpots[] = {
+        FVector(-2100, -350, 0), FVector(-650, -2200, 0), FVector(1100, -1950, 0),
+        FVector(2250, 500, 0), FVector(500, 1100, 0), FVector(-1900, 1950, 0)
+    };
+    for (int32 Index = 0; Index < UE_ARRAY_COUNT(RockSpots); ++Index)
+    {
+        AddShape(*FString::Printf(TEXT("BlockoutRock_%d"), Index + 1), SphereMesh.Object,
+            RockSpots[Index] + FVector(0, 0, 80), FVector(2.8f, 2.1f, 1.7f), FLinearColor(0.32f, 0.34f, 0.35f));
+    }
+
+    const FVector BushSpots[] = {
+        FVector(-1400, -400, 0), FVector(-900, 950, 0), FVector(300, -1250, 0),
+        FVector(850, 1750, 0), FVector(2050, -100, 0), FVector(-2200, 1150, 0)
+    };
+    for (int32 Index = 0; Index < UE_ARRAY_COUNT(BushSpots); ++Index)
+    {
+        const FVector P = BushSpots[Index];
+        const FString Suffix = FString::FromInt(Index + 1);
+        AddShape(*FString::Printf(TEXT("BushCenter_%s"), *Suffix), SphereMesh.Object,
+            P + FVector(0, 0, 55), FVector(1.9f, 1.5f, 1.25f), FLinearColor(0.12f, 0.36f, 0.11f));
+        AddShape(*FString::Printf(TEXT("BushSide_%s"), *Suffix), SphereMesh.Object,
+            P + FVector(75, 20, 45), FVector(1.25f, 1.1f, 0.95f), FLinearColor(0.17f, 0.43f, 0.14f));
+    }
+}
+
+void AShelterSystem::OnConstruction(const FTransform& Transform)
+{
+    Super::OnConstruction(Transform);
+
+    // Apply authored color tints in editor previews without adding collision to the scenery.
+    const int32 Count = FMath::Min(BlockoutMeshes.Num(), BlockoutColors.Num());
+    for (int32 Index = 0; Index < Count; ++Index)
+    {
+        if (UStaticMeshComponent* Shape = BlockoutMeshes[Index])
+        {
+            if (UMaterialInstanceDynamic* Material = Shape->CreateAndSetMaterialInstanceDynamic(0))
+            {
+                const FLinearColor& Color = BlockoutColors[Index];
+                Material->SetVectorParameterValue(TEXT("Tint"), FVector(Color.R, Color.G, Color.B));
+            }
+        }
+    }
 }
 void AShelterSystem::BeginPlay()
 {
     Super::BeginPlay();
     PC = UGameplayStatics::GetPlayerController(this,0);
     if (!PC) return;
+    TimeRemainingSeconds = FMath::Max(30.0f, TimeLimitSeconds);
     // Use the existing Blueprint inventory as the source of truth for the gather objective.
     LastObservedWood = Resource(TEXT("Wood"));
     LastObservedStone = Resource(TEXT("Stone"));
@@ -85,6 +181,7 @@ void AShelterSystem::BeginPlay()
         ObjectiveWidget->AddToViewport(30);
         ObjectiveWidget->UpdateMatObjective(MaterialsCollected);
         ObjectiveWidget->UpdateBuildObjective(PartsBuilt);
+        ObjectiveWidget->UpdateTimer(TimeRemainingSeconds);
     }
     Menu = CreateWidget<UShelterWidget>(PC,UShelterWidget::StaticClass());
     Menu->System = this;
@@ -212,8 +309,24 @@ void AShelterSystem::Place()
 void AShelterSystem::Tick(float DeltaSeconds)
 {
     Super::Tick(DeltaSeconds);
-    if (!PC) return;
+    if (!PC || bGameEnded) return;
+
+    // Health reaching zero ends the run immediately, even if time remains.
+    CheckPlayerHealth();
+    if (bGameEnded) return;
+
+    // Read harvested resources before the timer expires so progress gained on the final frame counts.
     ObserveCollectedMaterials();
+    if (bGameEnded) return;
+
+    TimeRemainingSeconds = FMath::Max(0.0f, TimeRemainingSeconds - DeltaSeconds);
+    if (ObjectiveWidget) ObjectiveWidget->UpdateTimer(TimeRemainingSeconds);
+    if (TimeRemainingSeconds <= 0.0f)
+    {
+        EndGame(false, FText::FromString(TEXT("Time ran out before both objectives were complete.")));
+        return;
+    }
+
     if (PC->WasInputKeyJustPressed(EKeys::F)) ToggleMenu();
     if (bMenuOpen) return;
     if (IsValid(Preview))
@@ -231,6 +344,7 @@ void AShelterSystem::EndPlay(const EEndPlayReason::Type Reason)
     CancelPlacement();
     if (Menu) Menu->RemoveFromParent();
     if (ObjectiveWidget) ObjectiveWidget->RemoveFromParent();
+    if (EndGameWidget) EndGameWidget->RemoveFromParent();
     if (PC && bMenuOpen) { PC->bShowMouseCursor=false; PC->SetIgnoreLookInput(false); PC->SetIgnoreMoveInput(false); PC->SetInputMode(FInputModeGameOnly()); }
     Super::EndPlay(Reason);
 }
@@ -255,8 +369,56 @@ void AShelterSystem::CheckObjectivesComplete()
 {
     if (bObjectivesComplete || MaterialsCollected < 500 || PartsBuilt < 5) return;
     bObjectivesComplete = true;
-    // Keep gameplay visible so the HUD can clearly show the completed state.
     Status = TEXT("All objectives complete!");
+    EndGame(true, FText::FromString(TEXT("You collected 500 materials and built 5 parts.")));
+}
+
+void AShelterSystem::CheckPlayerHealth()
+{
+	const APawn* PlayerPawn = PC ? PC->GetPawn() : nullptr;
+	if (!PlayerPawn)
+	{
+		return;
+	}
+
+	// Read the existing Blueprint health value without requiring a second health system.
+	const FProperty* Property = PlayerPawn->GetClass()->FindPropertyByName(TEXT("Health"));
+	const FNumericProperty* NumericProperty = CastField<FNumericProperty>(Property);
+	if (!NumericProperty)
+	{
+		return;
+	}
+
+	const float Health = NumericProperty->IsFloatingPoint()
+		? static_cast<float>(NumericProperty->GetFloatingPointPropertyValue(
+			NumericProperty->ContainerPtrToValuePtr<void>(PlayerPawn)))
+		: static_cast<float>(NumericProperty->GetSignedIntPropertyValue_InContainer(PlayerPawn));
+	if (Health <= 0.0f)
+	{
+		EndGame(false, FText::FromString(TEXT("Your health reached zero.")));
+	}
+}
+
+void AShelterSystem::EndGame(bool bPlayerWon, const FText& Reason)
+{
+	if (bGameEnded || !PC)
+	{
+		return;
+	}
+
+	bGameEnded = true;
+	Status = bPlayerWon ? TEXT("Victory!") : TEXT("Defeat.");
+	EndGameWidget = CreateWidget<UWinLoseWidget>(PC, UWinLoseWidget::StaticClass());
+	if (EndGameWidget)
+	{
+		EndGameWidget->ShowResult(bPlayerWon, Reason);
+		EndGameWidget->AddToViewport(100);
+	}
+
+	// Pause the world behind the result so restart and quit remain deliberate choices.
+	PC->bShowMouseCursor = true;
+	PC->SetInputMode(FInputModeGameAndUI());
+	UGameplayStatics::SetGamePaused(GetWorld(), true);
 }
 
 TSharedRef<SWidget> UShelterWidget::RebuildWidget()

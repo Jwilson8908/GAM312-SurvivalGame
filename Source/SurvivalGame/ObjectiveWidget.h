@@ -21,6 +21,10 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Objectives")
 	void UpdateBuildObjective(int32 PartsBuilt);
 
+	/** Show the remaining time in the level's configured game loop. */
+	UFUNCTION(BlueprintCallable, Category = "Objectives")
+	void UpdateTimer(float SecondsRemaining);
+
 protected:
 	virtual void NativeOnInitialized() override;
 
@@ -35,6 +39,9 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> CompletionText;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> TimerText;
 
 	int32 MaterialCount = 0;
 	int32 PartCount = 0;

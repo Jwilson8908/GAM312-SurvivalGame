@@ -67,6 +67,11 @@ void UObjectiveWidget::NativeOnInitialized()
 	Rows->AddChildToVerticalBox(CompletionText)->SetPadding(FMargin(0.0f, 8.0f, 0.0f, 0.0f));
 	CompletionText->SetVisibility(ESlateVisibility::Collapsed);
 
+	TimerText = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), TEXT("ObjectiveTimerText"));
+	TimerText->SetFont(ObjectiveFont(TimerText, 16, true));
+	TimerText->SetColorAndOpacity(FSlateColor(FLinearColor(0.9f, 0.78f, 0.42f)));
+	Rows->AddChildToVerticalBox(TimerText)->SetPadding(FMargin(0.0f, 8.0f, 0.0f, 0.0f));
+
 	RefreshText();
 }
 
@@ -80,6 +85,23 @@ void UObjectiveWidget::UpdateBuildObjective(int32 PartsBuilt)
 {
 	PartCount = FMath::Max(0, PartsBuilt);
 	RefreshText();
+}
+
+void UObjectiveWidget::UpdateTimer(float SecondsRemaining)
+{
+	if (!TimerText)
+	{
+		return;
+	}
+
+	const int32 TotalSeconds = FMath::Max(0, FMath::CeilToInt(SecondsRemaining));
+	const int32 Minutes = TotalSeconds / 60;
+	const int32 Seconds = TotalSeconds % 60;
+	TimerText->SetText(FText::FromString(FString::Printf(TEXT("TIME  %02d:%02d"), Minutes, Seconds)));
+	if (TotalSeconds <= 60)
+	{
+		TimerText->SetColorAndOpacity(FSlateColor(FLinearColor(1.0f, 0.3f, 0.25f)));
+	}
 }
 
 void UObjectiveWidget::RefreshText()

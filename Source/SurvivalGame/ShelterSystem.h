@@ -6,10 +6,12 @@
 #include "ShelterSystem.generated.h"
 
 class UStaticMeshComponent;
+class USceneComponent;
 class UBoxComponent;
 class UTextBlock;
 class UButton;
 class UObjectiveWidget;
+class UWinLoseWidget;
 
 // Independent placement actor: an explicit box collider stays separate from the visual mesh.
 UCLASS()
@@ -33,9 +35,13 @@ class SURVIVALGAME_API AShelterSystem : public AActor
     GENERATED_BODY()
 public:
     AShelterSystem();
+    virtual void OnConstruction(const FTransform& Transform) override;
     virtual void BeginPlay() override;
     virtual void Tick(float DeltaSeconds) override;
     virtual void EndPlay(const EEndPlayReason::Type Reason) override;
+    /** Match duration is editable on the placed level actor; defaults to ten minutes. */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Game Rules", meta=(ClampMin="30.0"))
+    float TimeLimitSeconds = 600.0f;
     UFUNCTION(BlueprintCallable) void Craft(int32 Kind);
     UFUNCTION(BlueprintCallable) void SelectPiece(int32 Kind);
     UFUNCTION(BlueprintCallable) void CancelPlacement();
@@ -55,18 +61,32 @@ public:
     UPROPERTY() AShelterPiece* Preview;
     UPROPERTY() class UShelterWidget* Menu;
     UPROPERTY() TObjectPtr<UObjectiveWidget> ObjectiveWidget;
+    UPROPERTY() TObjectPtr<UWinLoseWidget> EndGameWidget;
     UPROPERTY() APlayerController* PC;
 private:
+    UPROPERTY(VisibleAnywhere, Category="Outdoor Blockout")
+    TObjectPtr<USceneComponent> BlockoutRoot;
+
+    UPROPERTY(VisibleAnywhere, Category="Outdoor Blockout")
+    TArray<TObjectPtr<UStaticMeshComponent>> BlockoutMeshes;
+
+    UPROPERTY(Transient)
+    TArray<FLinearColor> BlockoutColors;
+
     void UpdatePreview();
     void Place();
     void CheckObjectivesComplete();
     void ObserveCollectedMaterials();
+    void CheckPlayerHealth();
+    void EndGame(bool bPlayerWon, const FText& Reason);
     int32 SelectedKind = -1;
     int32 LastObservedWood = 0;
     int32 LastObservedStone = 0;
     int32 MaterialsCollected = 0;
     int32 PartsBuilt = 0;
     bool bObjectivesComplete = false;
+    bool bGameEnded = false;
+    float TimeRemainingSeconds = 600.0f;
     float Yaw = 0;
     float HeightOffset = 0;
 };
