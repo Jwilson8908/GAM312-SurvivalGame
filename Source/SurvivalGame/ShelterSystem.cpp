@@ -1,6 +1,3 @@
-Warning: truncated output (original token count: 6084)
-Total output lines: 414
-
 #include "ShelterSystem.h"
 #include "ObjectiveWidget.h"
 #include "Components/StaticMeshComponent.h"
@@ -264,7 +261,11 @@ void AShelterSystem::CheckObjectivesComplete()
 
 TSharedRef<SWidget> UShelterWidget::RebuildWidget()
 {
-    if (!WidgetTree) WidgetTree=NewObject<UWidgetTree>(th…84 tokens truncated…chors(FAnchors(0.5f,0.5f)); Slot->SetAlignment(FVector2D(0.5f)); Slot->SetSize(FVector2D(880,560));
+    if (!WidgetTree) WidgetTree=NewObject<UWidgetTree>(this,TEXT("WidgetTree"));
+    auto* Canvas=WidgetTree->ConstructWidget<UCanvasPanel>(); WidgetTree->RootWidget=Canvas;
+    auto* Border=WidgetTree->ConstructWidget<UBorder>();
+    Border->SetBrushColor(FLinearColor(0.018f,0.03f,0.045f,0.98f)); Border->SetPadding(FMargin(30));
+    auto* Slot=Canvas->AddChildToCanvas(Border); Slot->SetAnchors(FAnchors(0.5f,0.5f)); Slot->SetAlignment(FVector2D(0.5f)); Slot->SetSize(FVector2D(880,560));
     auto* Column=WidgetTree->ConstructWidget<UVerticalBox>(); Border->SetContent(Column);
     auto AddText=[&](const FString& Value,int32 Size,FLinearColor Color)
     {
