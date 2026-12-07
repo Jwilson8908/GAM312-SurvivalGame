@@ -14,3 +14,4 @@ Content/ModuleThree/M_Shelter.uasset -filter -diff -merge -text
 Content/Widgets/CraftingWidget.uasset -filter -diff -merge -text
 Content/AI/BP_WanderAIController.uasset -filter -diff -merge -text
 Content/Player/BP_SurvivalCharacter.uasset -filter -diff -merge -text
+Content/AI/BP_WanderAICharacter.uasset -filter -diff -merge -text
