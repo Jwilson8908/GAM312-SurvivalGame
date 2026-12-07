@@ -20,7 +20,7 @@ Open `SurvivalGame.uproject` in **Unreal Engine 5.8**, open `/Game/Maps/smalltes
 | Floor | 15 | 5 | 400 × 400 × 20 |
 | Ceiling | 50 | 30 | 400 × 400 × 20 |
 
-Inventory starts empty. Collect resources first. Crafting deducts materials immediately; placement consumes one crafted supply. Cancelling a preview keeps the crafted item. Floor and ceiling tiles snap to a 400 cm grid; walls use a 200 cm grid. A ceiling aimed at a floor is raised by 300 cm. Adjust the height if needed when building on irregular surfaces.
+Each new run starts with 180 Wood and 100 Stone, enough to craft a five-piece starter shelter (one floor, three walls, one ceiling) and one of each consumable. Starter materials do not count toward the separate 500 harvested-material objective. Crafting deducts materials immediately; placement consumes one crafted supply. Cancelling a preview keeps the crafted item. Floor and ceiling tiles snap to a 400 cm grid; walls use a 200 cm grid. A ceiling aimed at a floor is raised by 300 cm. Adjust the height if needed when building on irregular surfaces.
 
 For a basic shelter, place a floor, then walls along its edges (rotate the side walls with R), then a ceiling. Leave an opening for entry. Collect from the additional trees and rocks in the test level as needed.
 
@@ -57,3 +57,7 @@ HUD source: `PlayerStatsWidget.*` and `PlayerStatsWorldSubsystem.*`. AI source: 
 The repository includes the HUD source, the AI controller and character source, the controller and character Blueprints, the test level, and the navigation data actor. Use Unreal Engine 5.8 to open `SurvivalGame.uproject`; open `/Game/Maps/smalltestmap` and press Play to demonstrate the HUD and wandering AI.
 
 See `STEPPING_STONE_FOUR_RECORDING_GUIDE.md` for a concise walkthrough outline. The recording itself is not included.
+
+## Survival consumables
+
+The F crafting menu also includes three consumables. Craft a Bandage (10 Wood + 2 Stone) to restore up to 35 Health, a Trail Ration (8 Wood + 2 Stone) to restore up to 30 Hunger, or an Energy Tonic (5 Wood + 8 Stone) to restore up to 35 Stamina. The USE button is enabled when the player has one and the matching stat is below 100. Items are consumed only when they actually restore a stat, and the displayed ready count updates with the inventory. The recovery uses the existing Blueprint character stats and keeps their values capped at 100.

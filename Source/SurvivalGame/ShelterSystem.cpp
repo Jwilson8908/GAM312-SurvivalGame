@@ -72,6 +72,7 @@ AShelterSystem::AShelterSystem()
 {
     PrimaryActorTick.bCanEverTick = true;
     Supplies.Init(0,3);
+    ConsumableSupplies.Init(0,3);
     Status = TEXT("F: crafting menu | E: harvest | Build a shelter from collected resources");
 
     // These default-subobject meshes make a simple outdoor blockout visible in the editor and at play.
@@ -171,6 +172,18 @@ void AShelterSystem::BeginPlay()
     Super::BeginPlay();
     PC = UGameplayStatics::GetPlayerController(this,0);
     if (!PC) return;
+
+    // Give a new run enough shared inventory for a basic five-piece shelter
+    // (one floor, three walls, one ceiling) and one of each survival consumable.
+    // These starter supplies are a convenience; the 500-material objective below
+    // still counts only resources harvested after play begins.
+    constexpr int32 StarterWood = 180;
+    constexpr int32 StarterStone = 100;
+    const int32 CurrentWood = Resource(TEXT("Wood"));
+    const int32 CurrentStone = Resource(TEXT("Stone"));
+    if (CurrentWood < StarterWood) ChangeResource(TEXT("Wood"), StarterWood - CurrentWood);
+    if (CurrentStone < StarterStone) ChangeResource(TEXT("Stone"), StarterStone - CurrentStone);
+
     TimeRemainingSeconds = FMath::Max(30.0f, TimeLimitSeconds);
     // Use the existing Blueprint inventory as the source of truth for the gather objective.
     LastObservedWood = Resource(TEXT("Wood"));
@@ -191,6 +204,11 @@ void AShelterSystem::BeginPlay()
 int32 AShelterSystem::WoodCost(int32 Kind) { const int32 Costs[] = {30,15,50}; return Kind>=0 && Kind<3 ? Costs[Kind] : MAX_int32; }
 int32 AShelterSystem::StoneCost(int32 Kind) { const int32 Costs[] = {15,5,30}; return Kind>=0 && Kind<3 ? Costs[Kind] : MAX_int32; }
 FString AShelterSystem::PieceName(int32 Kind) { return Kind==0 ? TEXT("Wall") : Kind==1 ? TEXT("Floor") : TEXT("Ceiling"); }
+int32 AShelterSystem::ConsumableWoodCost(int32 Kind) { const int32 Costs[] = {10,8,5}; return Kind>=0 && Kind<3 ? Costs[Kind] : MAX_int32; }
+int32 AShelterSystem::ConsumableStoneCost(int32 Kind) { const int32 Costs[] = {2,2,8}; return Kind>=0 && Kind<3 ? Costs[Kind] : MAX_int32; }
+float AShelterSystem::ConsumableRestoreAmount(int32 Kind) { const float Amounts[] = {35.f,30.f,35.f}; return Kind>=0 && Kind<3 ? Amounts[Kind] : 0.f; }
+FName AShelterSystem::ConsumableStat(int32 Kind) { return Kind==0 ? FName(TEXT("Health")) : Kind==1 ? FName(TEXT("Hunger")) : Kind==2 ? FName(TEXT("Stamina")) : NAME_None; }
+FString AShelterSystem::ConsumableName(int32 Kind) { return Kind==0 ? TEXT("Bandage") : Kind==1 ? TEXT("Trail Ration") : Kind==2 ? TEXT("Energy Tonic") : TEXT("Unknown"); }
 int32 AShelterSystem::Resource(FName Name) const
 {
     // Reflection bridges the existing Blueprint inventory without renaming its variables.
@@ -216,6 +234,63 @@ bool AShelterSystem::ChangeResource(FName Name, int32 Delta)
 bool AShelterSystem::CanCraft(int32 Kind) const
 {
     return Kind>=0 && Kind<3 && Resource(TEXT("Wood"))>=WoodCost(Kind) && Resource(TEXT("Stone"))>=StoneCost(Kind);
+}
+float AShelterSystem::PlayerStat(FName Name) const
+{
+    const APawn* Pawn = PC ? PC->GetPawn() : nullptr;
+    if (!Pawn) return 0.f;
+    const FNumericProperty* Property = CastField<FNumericProperty>(Pawn->GetClass()->FindPropertyByName(Name));
+    if (!Property) return 0.f;
+    const void* Value = Property->ContainerPtrToValuePtr<void>(Pawn);
+    return Property->IsFloatingPoint()
+        ? static_cast<float>(Property->GetFloatingPointPropertyValue(Value))
+        : static_cast<float>(Property->GetSignedIntPropertyValue(Value));
+}
+bool AShelterSystem::ChangePlayerStat(FName Name, float Delta)
+{
+    APawn* Pawn = PC ? PC->GetPawn() : nullptr;
+    if (!Pawn) return false;
+    FNumericProperty* Property = CastField<FNumericProperty>(Pawn->GetClass()->FindPropertyByName(Name));
+    if (!Property) return false;
+    void* Value = Property->ContainerPtrToValuePtr<void>(Pawn);
+    const float Current = Property->IsFloatingPoint()
+        ? static_cast<float>(Property->GetFloatingPointPropertyValue(Value))
+        : static_cast<float>(Property->GetSignedIntPropertyValue(Value));
+    // Keep recovery inside the same 0-100 range used by the existing player HUD.
+    const float Updated = FMath::Clamp(Current + Delta, 0.f, 100.f);
+    if (Updated <= Current) return false;
+    if (Property->IsFloatingPoint()) Property->SetFloatingPointPropertyValue(Value, Updated);
+    else Property->SetIntPropertyValue(Value, static_cast<int64>(FMath::RoundToInt(Updated)));
+    return true;
+}
+bool AShelterSystem::CanCraftConsumable(int32 Kind) const
+{
+    return Kind>=0 && Kind<3 && Resource(TEXT("Wood"))>=ConsumableWoodCost(Kind)
+        && Resource(TEXT("Stone"))>=ConsumableStoneCost(Kind);
+}
+bool AShelterSystem::CanUseConsumable(int32 Kind) const
+{
+    return ConsumableSupplies.IsValidIndex(Kind) && ConsumableSupplies[Kind]>0
+        && PlayerStat(ConsumableStat(Kind))<100.f;
+}
+void AShelterSystem::CraftConsumable(int32 Kind)
+{
+    if (!CanCraftConsumable(Kind)) { Status=TEXT("Not enough wood and stone for that consumable."); return; }
+    // Charge atomically: restore wood if the stone inventory write cannot complete.
+    if (!ChangeResource(TEXT("Wood"),-ConsumableWoodCost(Kind))) return;
+    if (!ChangeResource(TEXT("Stone"),-ConsumableStoneCost(Kind)))
+    { ChangeResource(TEXT("Wood"),ConsumableWoodCost(Kind)); return; }
+    ++ConsumableSupplies[Kind];
+    Status=FString::Printf(TEXT("Crafted %s. Use it from the consumables list when needed."),*ConsumableName(Kind));
+}
+void AShelterSystem::UseConsumable(int32 Kind)
+{
+    if (!CanUseConsumable(Kind)) { Status=TEXT("You don't have one, or that stat is already full."); return; }
+    if (!ChangePlayerStat(ConsumableStat(Kind),ConsumableRestoreAmount(Kind)))
+    { Status=TEXT("The consumable could not change that player stat."); return; }
+    // Only consume the item after the player stat has actually increased.
+    --ConsumableSupplies[Kind];
+    Status=FString::Printf(TEXT("Used %s. %s restored by up to %.0f points."),*ConsumableName(Kind),*ConsumableStat(Kind).ToString(),ConsumableRestoreAmount(Kind));
 }
 void AShelterSystem::Craft(int32 Kind)
 {
@@ -426,8 +501,8 @@ TSharedRef<SWidget> UShelterWidget::RebuildWidget()
     if (!WidgetTree) WidgetTree=NewObject<UWidgetTree>(this,TEXT("WidgetTree"));
     auto* Canvas=WidgetTree->ConstructWidget<UCanvasPanel>(); WidgetTree->RootWidget=Canvas;
     auto* Border=WidgetTree->ConstructWidget<UBorder>();
-    Border->SetBrushColor(FLinearColor(0.018f,0.03f,0.045f,0.98f)); Border->SetPadding(FMargin(30));
-    auto* Slot=Canvas->AddChildToCanvas(Border); Slot->SetAnchors(FAnchors(0.5f,0.5f)); Slot->SetAlignment(FVector2D(0.5f)); Slot->SetSize(FVector2D(880,560));
+    Border->SetBrushColor(FLinearColor(0.018f,0.03f,0.045f,0.98f)); Border->SetPadding(FMargin(26));
+    auto* Slot=Canvas->AddChildToCanvas(Border); Slot->SetAnchors(FAnchors(0.5f,0.5f)); Slot->SetAlignment(FVector2D(0.5f)); Slot->SetSize(FVector2D(900,790));
     auto* Column=WidgetTree->ConstructWidget<UVerticalBox>(); Border->SetContent(Column);
     auto AddText=[&](const FString& Value,int32 Size,FLinearColor Color)
     {
@@ -435,7 +510,7 @@ TSharedRef<SWidget> UShelterWidget::RebuildWidget()
         FSlateFontInfo Font=Text->GetFont(); Font.Size=Size; Text->SetFont(Font); Text->SetColorAndOpacity(FSlateColor(Color));
         auto* S=Column->AddChildToVerticalBox(Text); S->SetPadding(FMargin(0,0,0,16)); return Text;
     };
-    AddText(TEXT("SHELTER / CRAFTING"),30,FLinearColor(0.2f,0.9f,0.65f));
+    AddText(TEXT("SHELTER / CRAFTING"),28,FLinearColor(0.2f,0.9f,0.65f));
     Inventory=AddText(TEXT("Inventory"),21,FLinearColor::White);
     AddText(TEXT("RECIPES AND RESOURCE COSTS"),15,FLinearColor(0.55f,0.65f,0.7f));
     for (int32 Kind=0;Kind<3;++Kind)
@@ -460,8 +535,33 @@ TSharedRef<SWidget> UShelterWidget::RebuildWidget()
     PlaceButtons[0]->OnClicked.AddDynamic(this,&UShelterWidget::PlaceWall);
     PlaceButtons[1]->OnClicked.AddDynamic(this,&UShelterWidget::PlaceFloor);
     PlaceButtons[2]->OnClicked.AddDynamic(this,&UShelterWidget::PlaceCeiling);
+    AddText(TEXT("SURVIVAL CONSUMABLES — restore a stat when its bar is low"),17,FLinearColor(0.55f,0.85f,0.75f));
+    const TCHAR* ConsumableDescriptions[] = { TEXT("Bandage  (+35 Health)"), TEXT("Trail Ration  (+30 Hunger)"), TEXT("Energy Tonic  (+35 Stamina)") };
+    for (int32 Kind=0;Kind<3;++Kind)
+    {
+        auto* Row=WidgetTree->ConstructWidget<UHorizontalBox>();
+        Column->AddChildToVerticalBox(Row)->SetPadding(FMargin(0,4));
+        auto* Label=WidgetTree->ConstructWidget<UTextBlock>();
+        Label->SetText(FText::FromString(FString::Printf(TEXT("%s   %d Wood + %d Stone"),ConsumableDescriptions[Kind],AShelterSystem::ConsumableWoodCost(Kind),AShelterSystem::ConsumableStoneCost(Kind))));
+        auto* L=Row->AddChildToHorizontalBox(Label); L->SetSize(FSlateChildSize(ESlateSizeRule::Fill)); L->SetVerticalAlignment(VAlign_Center);
+        this->ConsumableLabels.Add(Label);
+        auto* CraftButton=WidgetTree->ConstructWidget<UShelterButton>();
+        auto* CraftText=WidgetTree->ConstructWidget<UTextBlock>(); CraftText->SetText(FText::FromString(TEXT("CRAFT"))); CraftText->SetColorAndOpacity(FSlateColor(FLinearColor(0.02f,0.03f,0.04f)));
+        CraftButton->SetContent(CraftText); CraftButton->SetBackgroundColor(FLinearColor(0.2f,0.9f,0.65f));
+        Row->AddChildToHorizontalBox(CraftButton)->SetPadding(FMargin(6,5)); ConsumableCraftButtons.Add(CraftButton);
+        auto* UseButton=WidgetTree->ConstructWidget<UShelterButton>();
+        auto* UseText=WidgetTree->ConstructWidget<UTextBlock>(); UseText->SetText(FText::FromString(TEXT("USE"))); UseText->SetColorAndOpacity(FSlateColor(FLinearColor::White));
+        UseButton->SetContent(UseText); UseButton->SetBackgroundColor(FLinearColor(0.12f,0.35f,0.48f));
+        Row->AddChildToHorizontalBox(UseButton)->SetPadding(FMargin(6,5)); ConsumableUseButtons.Add(UseButton);
+    }
+    ConsumableCraftButtons[0]->OnClicked.AddDynamic(this,&UShelterWidget::CraftBandage);
+    ConsumableCraftButtons[1]->OnClicked.AddDynamic(this,&UShelterWidget::CraftTrailRation);
+    ConsumableCraftButtons[2]->OnClicked.AddDynamic(this,&UShelterWidget::CraftEnergyTonic);
+    ConsumableUseButtons[0]->OnClicked.AddDynamic(this,&UShelterWidget::UseBandage);
+    ConsumableUseButtons[1]->OnClicked.AddDynamic(this,&UShelterWidget::UseTrailRation);
+    ConsumableUseButtons[2]->OnClicked.AddDynamic(this,&UShelterWidget::UseEnergyTonic);
     Message=AddText(TEXT(""),16,FLinearColor(1.f,0.8f,0.4f)); Message->SetAutoWrapText(true);
-    AddText(TEXT("F  close menu    |    R  rotate    |    Left click  place\nPage Up / Down  adjust height    |    Right click  cancel"),16,FLinearColor(0.6f,0.7f,0.75f));
+    AddText(TEXT("F  close menu    |    R  rotate    |    Left click  place\nPage Up / Down  adjust height    |    Right click  cancel"),14,FLinearColor(0.6f,0.7f,0.75f));
     return Super::RebuildWidget();
 }
 void UShelterWidget::NativeTick(const FGeometry& Geometry,float DeltaSeconds)
@@ -472,6 +572,13 @@ void UShelterWidget::NativeTick(const FGeometry& Geometry,float DeltaSeconds)
     Inventory->SetText(FText::FromString(FString::Printf(TEXT("WOOD %d    STONE %d\nREADY TO PLACE:  Wall %d   Floor %d   Ceiling %d"),System->Resource(TEXT("Wood")),System->Resource(TEXT("Stone")),System->Supplies[0],System->Supplies[1],System->Supplies[2])));
     Message->SetText(FText::FromString(System->Status));
     for (int32 K=0;K<3;++K) { CraftButtons[K]->SetIsEnabled(System->CanCraft(K)); PlaceButtons[K]->SetIsEnabled(System->Supplies[K]>0); }
+    for (int32 K=0;K<3;++K)
+    {
+        static const TCHAR* ItemLabels[] = { TEXT("Bandage"), TEXT("Trail Ration"), TEXT("Energy Tonic") };
+        ConsumableLabels[K]->SetText(FText::FromString(FString::Printf(TEXT("%s   %d Wood + %d Stone   |   Ready: %d"),ItemLabels[K],AShelterSystem::ConsumableWoodCost(K),AShelterSystem::ConsumableStoneCost(K),System->ConsumableSupplies[K])));
+        ConsumableCraftButtons[K]->SetIsEnabled(System->CanCraftConsumable(K));
+        ConsumableUseButtons[K]->SetIsEnabled(System->CanUseConsumable(K));
+    }
 }
 void UShelterWidget::CraftWall(){ if(System) System->Craft(0); }
 void UShelterWidget::CraftFloor(){ if(System) System->Craft(1); }
@@ -479,6 +586,12 @@ void UShelterWidget::CraftCeiling(){ if(System) System->Craft(2); }
 void UShelterWidget::PlaceWall(){ if(System) System->SelectPiece(0); }
 void UShelterWidget::PlaceFloor(){ if(System) System->SelectPiece(1); }
 void UShelterWidget::PlaceCeiling(){ if(System) System->SelectPiece(2); }
+void UShelterWidget::CraftBandage(){ if(System) System->CraftConsumable(0); }
+void UShelterWidget::CraftTrailRation(){ if(System) System->CraftConsumable(1); }
+void UShelterWidget::CraftEnergyTonic(){ if(System) System->CraftConsumable(2); }
+void UShelterWidget::UseBandage(){ if(System) System->UseConsumable(0); }
+void UShelterWidget::UseTrailRation(){ if(System) System->UseConsumable(1); }
+void UShelterWidget::UseEnergyTonic(){ if(System) System->UseConsumable(2); }
 
 FString AShelterSystem::RunVerification()
 {

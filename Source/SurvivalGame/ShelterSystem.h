@@ -43,6 +43,10 @@ public:
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Game Rules", meta=(ClampMin="30.0"))
     float TimeLimitSeconds = 600.0f;
     UFUNCTION(BlueprintCallable) void Craft(int32 Kind);
+    /** Craft one of the three survival consumables using the shared Wood/Stone inventory. */
+    UFUNCTION(BlueprintCallable) void CraftConsumable(int32 Kind);
+    /** Use one crafted consumable to restore its matching player stat. */
+    UFUNCTION(BlueprintCallable) void UseConsumable(int32 Kind);
     UFUNCTION(BlueprintCallable) void SelectPiece(int32 Kind);
     UFUNCTION(BlueprintCallable) void CancelPlacement();
     UFUNCTION(BlueprintCallable) void ToggleMenu();
@@ -50,11 +54,21 @@ public:
     UFUNCTION(BlueprintCallable, Category="Verification") FString RunVerification();
     int32 Resource(FName Name) const;
     bool ChangeResource(FName Name, int32 Delta);
+    float PlayerStat(FName Name) const;
+    bool ChangePlayerStat(FName Name, float Delta);
     bool CanCraft(int32 Kind) const;
+    bool CanCraftConsumable(int32 Kind) const;
+    bool CanUseConsumable(int32 Kind) const;
     static int32 WoodCost(int32 Kind);
     static int32 StoneCost(int32 Kind);
     static FString PieceName(int32 Kind);
+    static int32 ConsumableWoodCost(int32 Kind);
+    static int32 ConsumableStoneCost(int32 Kind);
+    static float ConsumableRestoreAmount(int32 Kind);
+    static FName ConsumableStat(int32 Kind);
+    static FString ConsumableName(int32 Kind);
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Inventory") TArray<int32> Supplies;
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Inventory") TArray<int32> ConsumableSupplies;
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Building") bool bMenuOpen = false;
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Building") bool bPlacementValid = false;
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Building") FString Status;
@@ -114,9 +128,18 @@ public:
     UFUNCTION() void PlaceWall();
     UFUNCTION() void PlaceFloor();
     UFUNCTION() void PlaceCeiling();
+    UFUNCTION() void CraftBandage();
+    UFUNCTION() void CraftTrailRation();
+    UFUNCTION() void CraftEnergyTonic();
+    UFUNCTION() void UseBandage();
+    UFUNCTION() void UseTrailRation();
+    UFUNCTION() void UseEnergyTonic();
 private:
     UPROPERTY() UTextBlock* Inventory;
     UPROPERTY() UTextBlock* Message;
     UPROPERTY() TArray<UButton*> CraftButtons;
     UPROPERTY() TArray<UButton*> PlaceButtons;
+    UPROPERTY() TArray<UButton*> ConsumableCraftButtons;
+    UPROPERTY() TArray<UButton*> ConsumableUseButtons;
+    UPROPERTY() TArray<UTextBlock*> ConsumableLabels;
 };
