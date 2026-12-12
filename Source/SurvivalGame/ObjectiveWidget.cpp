@@ -52,6 +52,13 @@ void UObjectiveWidget::NativeOnInitialized()
 	Heading->SetColorAndOpacity(FSlateColor(FLinearColor(0.35f, 0.9f, 0.72f)));
 	Rows->AddChildToVerticalBox(Heading)->SetPadding(FMargin(0.0f, 0.0f, 0.0f, 9.0f));
 
+	// Keep the essential gather/build controls visible so the player knows how to start.
+	UTextBlock* Controls = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), TEXT("ControlsText"));
+	Controls->SetText(FText::FromString(TEXT("E  AIM + GATHER     |     F  CRAFT / BUILD")));
+	Controls->SetFont(ObjectiveFont(Controls, 13));
+	Controls->SetColorAndOpacity(FSlateColor(FLinearColor(0.72f, 0.82f, 0.86f)));
+	Rows->AddChildToVerticalBox(Controls)->SetPadding(FMargin(0.0f, 0.0f, 0.0f, 9.0f));
+
 	MaterialObjectiveText = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), TEXT("MaterialObjectiveText"));
 	MaterialObjectiveText->SetFont(ObjectiveFont(MaterialObjectiveText, 16));
 	Rows->AddChildToVerticalBox(MaterialObjectiveText)->SetPadding(FMargin(0.0f, 2.0f));

@@ -4,10 +4,13 @@
 #include "Components/StaticMeshComponent.h"
 #include "Components/SceneComponent.h"
 #include "Components/BoxComponent.h"
+#include "Components/CapsuleComponent.h"
 #include "Engine/StaticMesh.h"
+#include "EngineUtils.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/Pawn.h"
+#include "GameFramework/Character.h"
 #include "GameFramework/PlayerController.h"
 #include "Kismet/GameplayStatics.h"
 #include "UObject/ConstructorHelpers.h"
@@ -20,16 +23,85 @@
 #include "Components/VerticalBox.h"
 #include "Components/VerticalBoxSlot.h"
 #include "Components/HorizontalBox.h"
+#include "EnhancedInputSubsystems.h"
+#include "InputMappingContext.h"
+#include "InputAction.h"
+#include "Engine/LocalPlayer.h"
 #include "Components/HorizontalBoxSlot.h"
 #include "Components/TextBlock.h"
 #include "Components/Button.h"
 #include "InputCoreTypes.h"
+#include "DrawDebugHelpers.h"
 
 namespace
 {
     // Dimensions in centimetres; every tile spans 400 cm and each wall is 300 cm high.
     FVector Dimensions(int32 Kind) { return Kind == 0 ? FVector(20,400,300) : FVector(400,400,20); }
     FLinearColor WoodTint() { return FLinearColor(0.40f,0.20f,0.07f); }
+}
+
+AShelterResourceNode::AShelterResourceNode()
+{
+    PrimaryActorTick.bCanEverTick = false;
+    HarvestTarget = CreateDefaultSubobject<UBoxComponent>(TEXT("HarvestTarget"));
+    SetRootComponent(HarvestTarget);
+    HarvestTarget->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+    HarvestTarget->SetCollisionResponseToAllChannels(ECR_Ignore);
+    HarvestTarget->SetCollisionResponseToChannel(ECC_Visibility, ECR_Block);
+    HarvestTarget->SetGenerateOverlapEvents(false);
+
+    Mesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("ResourceMesh"));
+    Mesh->SetupAttachment(HarvestTarget);
+    Mesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    Mesh->SetCastShadow(true);
+}
+
+void AShelterResourceNode::Configure(bool bInWood)
+{
+    bWood = bInWood;
+    static UStaticMesh* TreeMesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cylinder.Cylinder"));
+    static UStaticMesh* RockMesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Sphere.Sphere"));
+    Mesh->SetStaticMesh(bWood ? TreeMesh : RockMesh);
+    if (bWood)
+    {
+        HarvestTarget->SetBoxExtent(FVector(85.f, 85.f, 170.f));
+        HarvestTarget->SetRelativeLocation(FVector(0.f, 0.f, 170.f));
+        Mesh->SetRelativeLocation(FVector(0.f, 0.f, 115.f));
+        Mesh->SetRelativeScale3D(FVector(1.5f, 1.5f, 2.5f));
+    }
+    else
+    {
+        HarvestTarget->SetBoxExtent(FVector(100.f, 100.f, 70.f));
+        HarvestTarget->SetRelativeLocation(FVector(0.f, 0.f, 70.f));
+        Mesh->SetRelativeLocation(FVector(0.f, 0.f, 65.f));
+        Mesh->SetRelativeScale3D(FVector(2.0f, 1.7f, 1.25f));
+    }
+
+    if (UMaterialInterface* Material = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/ModuleThree/M_Shelter.M_Shelter")))
+    {
+        Mesh->SetMaterial(0, Material);
+        if (UMaterialInstanceDynamic* DynamicMaterial = Mesh->CreateAndSetMaterialInstanceDynamic(0))
+        {
+            DynamicMaterial->SetVectorParameterValue(TEXT("Tint"), bWood
+                ? FLinearColor(0.30f, 0.15f, 0.055f)
+                : FLinearColor(0.34f, 0.37f, 0.40f));
+        }
+    }
+}
+
+bool AShelterResourceNode::TryHarvest()
+{
+    const UWorld* World = GetWorld();
+    if (!World || RemainingAmount <= 0 || World->GetTimeSeconds() < NextHarvestTime) return false;
+    // Leave the source visible and gatherable, with a short cooldown between taps.
+    NextHarvestTime = World->GetTimeSeconds() + 1.0;
+    RemainingAmount = FMath::Max(0, RemainingAmount - 50);
+    if (RemainingAmount == 0)
+    {
+        // Destroy depleted built-in nodes so the visual and collision both disappear.
+        Destroy();
+    }
+    return true;
 }
 
 AShelterPiece::AShelterPiece()
@@ -173,12 +245,34 @@ void AShelterSystem::BeginPlay()
     PC = UGameplayStatics::GetPlayerController(this,0);
     if (!PC) return;
 
+    // Normalize authored Blueprint tree and rock reserves before the character's
+    // Enhanced Input interaction can harvest them. Older placed instances may
+    // have a one-hit default, which otherwise destroys the mesh on the first tap.
+    static UClass* BlueprintResourceClass = LoadClass<AActor>(
+        nullptr, TEXT("/Game/Resources/BP_ResourceBase.BP_ResourceBase_C"));
+    if (BlueprintResourceClass)
+    {
+        for (TActorIterator<AActor> It(GetWorld(), BlueprintResourceClass); It; ++It)
+        {
+            AActor* ResourceActor = *It;
+            if (FIntProperty* Remaining = FindFProperty<FIntProperty>(
+                    ResourceActor->GetClass(), TEXT("RemainingAmount")))
+            {
+                Remaining->SetPropertyValue_InContainer(ResourceActor, 250);
+                BlueprintResourceRemaining.Add(ResourceActor, 250);
+            }
+        }
+    }
+
+    // Put functional nodes around the player spawn so gathering is easy to find.
+    SpawnHarvestNodes();
+
     // Give a new run enough shared inventory for a basic five-piece shelter
     // (one floor, three walls, one ceiling) and one of each survival consumable.
     // These starter supplies are a convenience; the 500-material objective below
     // still counts only resources harvested after play begins.
-    constexpr int32 StarterWood = 180;
-    constexpr int32 StarterStone = 100;
+    constexpr int32 StarterWood = 500;
+    constexpr int32 StarterStone = 300;
     const int32 CurrentWood = Resource(TEXT("Wood"));
     const int32 CurrentStone = Resource(TEXT("Stone"));
     if (CurrentWood < StarterWood) ChangeResource(TEXT("Wood"), StarterWood - CurrentWood);
@@ -201,6 +295,174 @@ void AShelterSystem::BeginPlay()
     Menu->AddToViewport(20);
     Menu->SetVisibility(ESlateVisibility::Collapsed);
 }
+
+void AShelterSystem::SpawnHarvestNodes()
+{
+    APawn* Pawn = PC ? PC->GetPawn() : nullptr;
+    if (!Pawn || !GetWorld()) return;
+
+    FVector Ground = Pawn->GetActorLocation();
+    if (const ACharacter* Character = Cast<ACharacter>(Pawn))
+    {
+        if (const UCapsuleComponent* Capsule = Character->GetCapsuleComponent())
+            Ground.Z -= Capsule->GetScaledCapsuleHalfHeight();
+    }
+
+    // Alternate wood and stone nodes around the player for immediate access to both.
+    const FVector Offsets[] = {
+        FVector(380, 220, 0), FVector(420, -260, 0), FVector(-380, 240, 0),
+        FVector(-430, -220, 0), FVector(100, 520, 0), FVector(-120, -540, 0),
+        FVector(680, 90, 0), FVector(-700, 60, 0)
+    };
+    for (int32 Index = 0; Index < UE_ARRAY_COUNT(Offsets); ++Index)
+    {
+        FActorSpawnParameters SpawnParams;
+        SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+        const FVector Location = Ground + Offsets[Index];
+        if (AShelterResourceNode* Node = GetWorld()->SpawnActor<AShelterResourceNode>(
+                AShelterResourceNode::StaticClass(), Location, FRotator::ZeroRotator, SpawnParams))
+        {
+            Node->Configure(Index % 2 == 0);
+        }
+    }
+    bHarvestNodesSpawned = true;
+}
+
+void AShelterSystem::DisableBlueprintHarvestInput()
+{
+    if (bBlueprintHarvestInputDisabled || !PC || !PC->GetLocalPlayer()) return;
+
+    UEnhancedInputLocalPlayerSubsystem* InputSubsystem =
+        PC->GetLocalPlayer()->GetSubsystem<UEnhancedInputLocalPlayerSubsystem>();
+    UInputMappingContext* PlayerContext = LoadObject<UInputMappingContext>(
+        nullptr, TEXT("/Game/Player/IMC_Player.IMC_Player"));
+    UInputAction* InteractAction = LoadObject<UInputAction>(
+        nullptr, TEXT("/Game/Player/IA_Interact.IA_Interact"));
+    if (!InputSubsystem || !PlayerContext || !InteractAction) return;
+
+    // The character Blueprint and this system were both handling E, causing
+    // duplicate harvests and the Blueprint's one-hit destroy path. Keep the
+    // other character controls mapped, and let this system own resource input.
+    InputSubsystem->RemoveMappingContext(PlayerContext);
+    PlayerContext->UnmapAllKeysFromAction(InteractAction);
+    InputSubsystem->AddMappingContext(PlayerContext, 0);
+    bBlueprintHarvestInputDisabled = true;
+}
+
+void AShelterSystem::TryHarvestTarget()
+{
+    if (!PC) return;
+    FVector ViewLocation;
+    FRotator ViewRotation;
+    PC->GetPlayerViewPoint(ViewLocation, ViewRotation);
+    FCollisionQueryParams Params(SCENE_QUERY_STAT(ResourceHarvest), false);
+    Params.AddIgnoredActor(PC->GetPawn());
+
+    FHitResult Hit;
+    constexpr float HarvestRange = 900.0f;
+    const bool bHit = GetWorld()->LineTraceSingleByChannel(
+        Hit, ViewLocation, ViewLocation + ViewRotation.Vector() * HarvestRange,
+        ECC_Visibility, Params);
+    // Grant the full harvest yield for placed BP_Tree and BP_Rock resource actors.
+    AActor* HitActor = bHit ? Hit.GetActor() : nullptr;
+    static UClass* BlueprintResourceClass = LoadClass<AActor>(
+        nullptr, TEXT("/Game/Resources/BP_ResourceBase.BP_ResourceBase_C"));
+    if (HitActor && BlueprintResourceClass && HitActor->IsA(BlueprintResourceClass))
+    {
+        FIntProperty* RemainingAmountProperty = FindFProperty<FIntProperty>(
+            HitActor->GetClass(), TEXT("RemainingAmount"));
+        if (const int32* RemainingPtr = BlueprintResourceRemaining.Find(HitActor);
+            RemainingPtr && *RemainingPtr <= 0)
+        {
+            Status = TEXT("This resource is depleted.");
+            return;
+        }
+
+        FString TypeText;
+        if (FProperty* TypeProperty = FindFProperty<FProperty>(HitActor->GetClass(), TEXT("ResourceType")))
+        {
+            TypeProperty->ExportTextItem_Direct(TypeText,
+                TypeProperty->ContainerPtrToValuePtr<void>(HitActor), nullptr, HitActor, PPF_None);
+        }
+        const FString ResourceIdentity = TypeText + HitActor->GetClass()->GetName();
+        const FName ResourceName = ResourceIdentity.Contains(TEXT("Stone"))
+            || ResourceIdentity.Contains(TEXT("Rock"))
+            ? FName(TEXT("Stone")) : FName(TEXT("Wood"));
+        if (ChangeResource(ResourceName, 50))
+        {
+            // This bright point is visible even when the optional decal asset fails to load.
+            DrawDebugPoint(GetWorld(), Hit.ImpactPoint + Hit.ImpactNormal * 8.0f,
+                30.0f, FColor::Red, false, 1.5f, SDPG_Foreground);
+            // Show a brief red impact mark only after a real resource was hit.
+            static UMaterialInterface* HitDecal = LoadObject<UMaterialInterface>(
+                nullptr, TEXT("/Game/Material/M_HitDecal.M_HitDecal"));
+            if (HitDecal)
+            {
+                UGameplayStatics::SpawnDecalAtLocation(
+                    GetWorld(), HitDecal, FVector(64.0f, 16.0f, 16.0f),
+                    Hit.ImpactPoint, FRotationMatrix::MakeFromX(Hit.ImpactNormal).Rotator(), 1.25f);
+            }
+
+            // Blueprint defaults may store a hit count, so keep harvest yield here in 50-unit steps.
+            int32* RemainingPtr = BlueprintResourceRemaining.Find(HitActor);
+            if (!RemainingPtr)
+                RemainingPtr = &BlueprintResourceRemaining.Add(HitActor, 250);
+            *RemainingPtr = FMath::Max(0, *RemainingPtr - 50);
+            if (RemainingAmountProperty)
+                RemainingAmountProperty->SetPropertyValue_InContainer(HitActor, *RemainingPtr);
+            if (*RemainingPtr == 0)
+            {
+                // Destroy exhausted nodes so both their mesh and collision are removed.
+                BlueprintResourceRemaining.Remove(HitActor);
+                HitActor->Destroy();
+            }
+
+            ChangePlayerStat(TEXT("Health"), 50.0f);
+            ChangePlayerStat(TEXT("Stamina"), -10.0f);
+            Status = FString::Printf(TEXT("+50 %s, -10 Stamina. Press F to build."),
+                *ResourceName.ToString());
+        }
+        return;
+    }
+    AShelterResourceNode* Node = bHit ? Cast<AShelterResourceNode>(Hit.GetActor()) : nullptr;
+    if (!Node)
+    {
+        // E only gathers when the center of the player's view hits a harvestable node.
+        Status = TEXT("Aim at a resource node and press E to gather materials.");
+        return;
+    }
+    const FName ResourceName = Node->GetResourceName();
+    if (!Node->TryHarvest())
+    {
+        Status = TEXT("That resource is regrowing. Try again in a moment.");
+        return;
+    }
+
+    // A single gather is enough to finish the 500-material objective from near completion.
+    constexpr int32 YieldPerHarvest = 50;
+    if (ChangeResource(ResourceName, YieldPerHarvest))
+    {
+        // This bright point is visible even when the optional decal asset fails to load.
+        DrawDebugPoint(GetWorld(), Hit.ImpactPoint + Hit.ImpactNormal * 8.0f,
+            30.0f, FColor::Red, false, 1.5f, SDPG_Foreground);
+        // Give the built-in C++ nodes the same short red hit feedback as BP nodes.
+        static UMaterialInterface* HitDecal = LoadObject<UMaterialInterface>(
+            nullptr, TEXT("/Game/Material/M_HitDecal.M_HitDecal"));
+        if (HitDecal)
+        {
+            UGameplayStatics::SpawnDecalAtLocation(
+                GetWorld(), HitDecal, FVector(64.0f, 16.0f, 16.0f),
+                Hit.ImpactPoint, FRotationMatrix::MakeFromX(Hit.ImpactNormal).Rotator(), 1.25f);
+        }
+
+        // Gathering also gives the player enough recovery to keep moving and building.
+        ChangePlayerStat(TEXT("Health"), 50.0f);
+        ChangePlayerStat(TEXT("Stamina"), -10.0f);
+        Status = FString::Printf(TEXT("+%d %s, -10 Stamina. Press F to build."),
+            YieldPerHarvest, *ResourceName.ToString());
+    }
+}
+
 int32 AShelterSystem::WoodCost(int32 Kind) { const int32 Costs[] = {30,15,50}; return Kind>=0 && Kind<3 ? Costs[Kind] : MAX_int32; }
 int32 AShelterSystem::StoneCost(int32 Kind) { const int32 Costs[] = {15,5,30}; return Kind>=0 && Kind<3 ? Costs[Kind] : MAX_int32; }
 FString AShelterSystem::PieceName(int32 Kind) { return Kind==0 ? TEXT("Wall") : Kind==1 ? TEXT("Floor") : TEXT("Ceiling"); }
@@ -258,7 +520,8 @@ bool AShelterSystem::ChangePlayerStat(FName Name, float Delta)
         : static_cast<float>(Property->GetSignedIntPropertyValue(Value));
     // Keep recovery inside the same 0-100 range used by the existing player HUD.
     const float Updated = FMath::Clamp(Current + Delta, 0.f, 100.f);
-    if (Updated <= Current) return false;
+    // Harvesting spends stamina, so apply both gains and losses to the Blueprint stat.
+    if (FMath::IsNearlyEqual(Updated, Current)) return false;
     if (Property->IsFloatingPoint()) Property->SetFloatingPointPropertyValue(Value, Updated);
     else Property->SetIntPropertyValue(Value, static_cast<int64>(FMath::RoundToInt(Updated)));
     return true;
@@ -386,6 +649,10 @@ void AShelterSystem::Tick(float DeltaSeconds)
     Super::Tick(DeltaSeconds);
     if (!PC || bGameEnded) return;
 
+    // Player possession can finish just after level actors begin play; retry until ready.
+    if (!bHarvestNodesSpawned) SpawnHarvestNodes();
+    DisableBlueprintHarvestInput();
+
     // Health reaching zero ends the run immediately, even if time remains.
     CheckPlayerHealth();
     if (bGameEnded) return;
@@ -404,6 +671,7 @@ void AShelterSystem::Tick(float DeltaSeconds)
 
     if (PC->WasInputKeyJustPressed(EKeys::F)) ToggleMenu();
     if (bMenuOpen) return;
+    if (PC->WasInputKeyJustPressed(EKeys::E)) TryHarvestTarget();
     if (IsValid(Preview))
     {
         if (PC->WasInputKeyJustPressed(EKeys::R)) Yaw+=90.f;

@@ -12,6 +12,25 @@ class UTextBlock;
 class UButton;
 class UObjectiveWidget;
 class UWinLoseWidget;
+class AShelterSystem;
+
+/** Simple, repeat-harvest resource node with a dedicated visibility target. */
+UCLASS()
+class SURVIVALGAME_API AShelterResourceNode : public AActor
+{
+    GENERATED_BODY()
+public:
+    AShelterResourceNode();
+    void Configure(bool bInWood);
+    bool TryHarvest();
+    FName GetResourceName() const { return bWood ? FName(TEXT("Wood")) : FName(TEXT("Stone")); }
+private:
+    UPROPERTY(VisibleAnywhere) TObjectPtr<UBoxComponent> HarvestTarget;
+    UPROPERTY(VisibleAnywhere) TObjectPtr<UStaticMeshComponent> Mesh;
+    bool bWood = true;
+    double NextHarvestTime = 0.0;
+    int32 RemainingAmount = 250;
+};
 
 // Independent placement actor: an explicit box collider stays separate from the visual mesh.
 UCLASS()
@@ -93,13 +112,20 @@ private:
     void ObserveCollectedMaterials();
     void CheckPlayerHealth();
     void EndGame(bool bPlayerWon, const FText& Reason);
+    void SpawnHarvestNodes();
+    void TryHarvestTarget();
+    void DisableBlueprintHarvestInput();
     int32 SelectedKind = -1;
     int32 LastObservedWood = 0;
     int32 LastObservedStone = 0;
     int32 MaterialsCollected = 0;
     int32 PartsBuilt = 0;
+    // Track each placed Blueprint resource independently so every node gives five full harvests.
+    TMap<AActor*, int32> BlueprintResourceRemaining;
     bool bObjectivesComplete = false;
     bool bGameEnded = false;
+    bool bHarvestNodesSpawned = false;
+    bool bBlueprintHarvestInputDisabled = false;
     float TimeRemainingSeconds = 600.0f;
     float Yaw = 0;
     float HeightOffset = 0;
