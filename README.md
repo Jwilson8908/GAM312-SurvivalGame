@@ -5,7 +5,7 @@ Open `SurvivalGame.uproject` in **Unreal Engine 5.8**, open `/Game/Maps/smalltes
 ## Controls
 
 - WASD / mouse: move and look; existing sprint and harvesting controls are retained.
-- Aim at a resource node and press **E**: harvest through the original Blueprint character.
+- Aim at a nearby wood or stone node and press **E**: collect 50 of that resource. Pressing **E** without a harvestable node in the center of view gives no materials. Nodes around the player respawn after a short cooldown and can be harvested again.
 - **F**: open or close the crafting widget.
 - **CRAFT**: spend wood and stone to add an item to your building supplies.
 - **PLACE**: spawn that item's preview and return to the game.
@@ -20,7 +20,7 @@ Open `SurvivalGame.uproject` in **Unreal Engine 5.8**, open `/Game/Maps/smalltes
 | Floor | 15 | 5 | 400 × 400 × 20 |
 | Ceiling | 50 | 30 | 400 × 400 × 20 |
 
-Each new run starts with 180 Wood and 100 Stone, enough to craft a five-piece starter shelter (one floor, three walls, one ceiling) and one of each consumable. Starter materials do not count toward the separate 500 harvested-material objective. Crafting deducts materials immediately; placement consumes one crafted supply. Cancelling a preview keeps the crafted item. Floor and ceiling tiles snap to a 400 cm grid; walls use a 200 cm grid. A ceiling aimed at a floor is raised by 300 cm. Adjust the height if needed when building on irregular surfaces.
+Each new run starts with 500 Wood and 300 Stone, enough to craft a five-piece shelter and consumables. Starter materials do not count toward the separate 500 harvested-material objective. Eight functional wood and stone nodes appear around the player at the start; each successful harvest adds 50 materials, restores Health, and spends 10 Stamina. Harvesting does not refill Hunger; Hunger continues to drain normally and can be restored with a Trail Ration. Harvesting requires the center of the view to hit a resource node within range; pressing E elsewhere only displays a hint. The same resource node can be used again after one second. Crafting deducts materials immediately; placement consumes one crafted supply. Cancelling a preview keeps the crafted item. Floor and ceiling tiles snap to a 400 cm grid; walls use a 200 cm grid. A ceiling aimed at a floor is raised by 300 cm. Adjust the height if needed when building on irregular surfaces.
 
 For a basic shelter, place a floor, then walls along its edges (rotate the side walls with R), then a ceiling. Leave an opening for entry. Collect from the additional trees and rocks in the test level as needed.
 
@@ -30,13 +30,13 @@ For a basic shelter, place a floor, then walls along its edges (rotate the side 
 
 `AShelterSystem` reads and writes the original `BP_SurvivalCharacter` integer properties `Wood` and `Stone`; harvesting and crafting share one inventory. `UShelterWidget` is a native UMG widget assembled in C++, rather than the unfinished legacy `CraftingWidget` asset. The retained legacy building assets are not used by this implementation. New placed objects use `AShelterPiece` and an explicit UBoxComponent for simple collision, separate from the visual cube mesh.
 
-`/Game/ModuleThree/M_Shelter` supplies the brown placed-object material and green/red preview feedback. A saved `ShelterSystem` actor in `smalltestmap` starts the system. Extra resource nodes are also saved in that map.
+`/Game/ModuleThree/M_Shelter` supplies the brown placed-object material and green/red preview feedback. A saved `ShelterSystem` actor in `smalltestmap` starts the system and spawns functional resource nodes around the player.
 
 This is a local, single-player assignment implementation. It does not add multiplayer replication or save/load of placed structures.
 
 ## Validation and remaining submission work
 
-The editor target has been compiled using the installed Unreal Engine 5.8 toolchain. All 24 isolated Unreal checks passed, including camera tracing, valid placement, rejected overlaps, supply consumption, and ceiling height. See `VERIFICATION.txt` for the complete report. Live standalone-game checks also confirmed F opens/closes the menu, E harvesting updates the wood count, and clicking the crafting buttons updates materials and supplies. Temporary materials were seeded only in the running test session; new sessions still start with empty inventory.
+The editor and Mac game targets have been compiled using the installed Unreal Engine 5.8 toolchain. All 24 isolated Unreal checks passed, including camera tracing, valid placement, rejected overlaps, supply consumption, and ceiling height. See `VERIFICATION.txt` for the complete report. Live standalone-game checks also confirmed F opens/closes the menu, E harvesting updates the wood count, and clicking the crafting buttons updates materials and supplies. New runs receive starter materials and nearby renewable resource nodes.
 
 No screencast was recorded, as requested. Use `SCREENCAST_GUIDE.md` to record your own walkthrough. The assignment filename is `SteppingStoneThree_Wilson.mp4`; show the repository source and commits pages.
 
